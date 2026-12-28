@@ -1,6 +1,6 @@
 use crate::state::{AppStore, apply_ui_scale_to_window};
 use crate::ui::colors::{app_border, app_card_bg, app_text};
-use crate::ui::device_frames::{render_header_widget, render_viewport_frame};
+use crate::ui::device_frames::{base_frame_size, render_header_widget, render_viewport_frame};
 use crate::ui::viewport::ViewportController;
 use crate::ui::{MoreMenuClose, MoreMenuReload, MoreMenuSettings};
 use gpui_kit::assets::IconName;
@@ -141,9 +141,15 @@ impl gpui_kit::Render for FloatingWindowView {
                             }),
                     ),
             )
-            .child(
+            .child({
+                let vp = window.viewport_size();
+                let (bw, bh) = base_frame_size(plat);
+                let scale = ((f32::from(vp.width) - 24.0) / bw)
+                    .min((f32::from(vp.height) - 84.0) / bh)
+                    .clamp(0.45, 1.0);
                 div()
                     .flex_1()
+                    .min_h_0()
                     .flex()
                     .flex_col()
                     .items_center()
@@ -155,9 +161,10 @@ impl gpui_kit::Render for FloatingWindowView {
                         self.controller.clone(),
                         &project,
                         true,
+                        scale,
                         cx,
-                    )),
-            )
+                    ))
+            })
             .into_any_element()
     }
 }

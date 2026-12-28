@@ -13,8 +13,8 @@ use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Entity, ImageSource, InteractiveElement as _, IntoElement, ObjectFit,
-    ParentElement as _, Rgba, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    Window, canvas, div, img, linear_color_stop, linear_gradient, px, relative,
+    ParentElement as _, Pixels, Rgba, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, Window, canvas, div, img, linear_color_stop, linear_gradient, px, relative,
 };
 use tma_core::general::{get_name_initials, string_to_color_dark};
 use tma_core::models::{Project, TelegramButtonState, TelegramPlatform, ThemeMode};
@@ -164,6 +164,7 @@ fn render_bottom_bar(
     controller: Entity<ViewportController>,
     platform: TelegramPlatform,
     mode: ThemeMode,
+    screen_radius: Pixels,
     cx: &App,
 ) -> Option<AnyElement> {
     let ctrl = controller.read(cx);
@@ -261,6 +262,7 @@ fn render_bottom_bar(
         div()
             .w_full()
             .bg(bar_bg)
+            .rounded_b(screen_radius)
             .px_4()
             .pt_2()
             .pb(if platform == TelegramPlatform::Ios {
@@ -280,7 +282,12 @@ fn render_bottom_bar(
     )
 }
 
-fn render_chat_wallpaper(platform: TelegramPlatform, mode: ThemeMode, cx: &App) -> AnyElement {
+fn render_chat_wallpaper(
+    platform: TelegramPlatform,
+    mode: ThemeMode,
+    screen_radius: Pixels,
+    cx: &App,
+) -> AnyElement {
     let images = cx.global::<DeviceFrameImages>();
     let pattern = match platform {
         TelegramPlatform::Ios | TelegramPlatform::Web => images.pattern_3.clone(),
@@ -307,7 +314,9 @@ fn render_chat_wallpaper(platform: TelegramPlatform, mode: ThemeMode, cx: &App) 
     div()
         .relative()
         .flex_1()
+        .min_h_0()
         .w_full()
+        .rounded_b(screen_radius)
         .overflow_hidden()
         .bg(bg)
         .when_some(pattern, |this, pat| {
@@ -326,6 +335,7 @@ fn render_launch_footer(
     project: &Project,
     platform: TelegramPlatform,
     mode: ThemeMode,
+    screen_radius: Pixels,
 ) -> AnyElement {
     let defaults = theme_params(platform, mode);
     let footer_bg = hex_to_hsla(&defaults.secondary_bg_color);
@@ -338,6 +348,7 @@ fn render_launch_footer(
     div()
         .w_full()
         .bg(footer_bg)
+        .rounded_b(screen_radius)
         .px_3()
         .pt_2()
         .pb(if platform == TelegramPlatform::Ios {
@@ -418,6 +429,8 @@ fn render_mini_app_sheet(
     project: &Project,
     platform: TelegramPlatform,
     mode: ThemeMode,
+    screen_radius: Pixels,
+    scale: f32,
     cx: &App,
 ) -> AnyElement {
     let ctrl = controller.read(cx);
@@ -429,7 +442,7 @@ fn render_mini_app_sheet(
         .as_deref()
         .map(hex_to_hsla)
         .unwrap_or_else(|| {
-            if !platform.is_mobile() && ctrl.frame.expanded {
+            if platform != TelegramPlatform::Ios {
                 hex_to_hsla(&defaults.bg_color)
             } else {
                 hex_to_hsla(&defaults.header_bg_color)
@@ -472,8 +485,10 @@ fn render_mini_app_sheet(
         div()
             .w_full()
             .bg(header_bg)
+            .when(expanded, |d| d.rounded_t(screen_radius))
+            .when(!expanded, |d| d.rounded_t(px(14.)))
             .px_3()
-            .pt(if expanded { px(46.) } else { px(10.) })
+            .pt(if expanded { px(40. * scale) } else { px(10.) })
             .pb_2()
             .flex()
             .items_center()
@@ -541,9 +556,12 @@ fn render_mini_app_sheet(
         div()
             .w_full()
             .bg(header_bg)
+            .when(platform.is_mobile() && expanded, |d| d.rounded_t(screen_radius))
+            .when(platform.is_mobile() && !expanded, |d| d.rounded_t(px(14.)))
+            .when(!platform.is_mobile(), |d| d.rounded_t(screen_radius))
             .px_3()
             .pt(if platform == TelegramPlatform::Android && expanded {
-                px(42.)
+                px(36. * scale)
             } else {
                 px(10.)
             })
@@ -630,11 +648,16 @@ fn render_mini_app_sheet(
             .into_any_element()
     };
 
+    let bottom_bar = render_bottom_bar(controller.clone(), platform, mode, screen_radius, cx);
+    let has_bottom_bar = bottom_bar.is_some();
+
     let webview_slot = div()
         .relative()
         .flex_1()
+        .min_h_0()
         .w_full()
         .bg(body_bg)
+        .when(!has_bottom_bar, |d| d.rounded_b(screen_radius))
         .overflow_hidden()
         .child(
             canvas(
@@ -660,18 +683,22 @@ fn render_mini_app_sheet(
             slot.when_some(webview_entity, |slot, wv| slot.child(wv))
         });
 
-    let bottom_bar = render_bottom_bar(controller.clone(), platform, mode, cx);
-
     let sheet = div()
         .w_full()
+        .min_h_0()
         .flex()
         .flex_col()
         .bg(body_bg)
         .overflow_hidden()
         .when(platform.is_mobile() && !expanded, |s| {
-            s.h(relative(0.88)).rounded_t(px(14.)).shadow_lg()
+            s.h(relative(0.88))
+                .rounded_t(px(14.))
+                .rounded_b(screen_radius)
+                .shadow_lg()
         })
-        .when(!platform.is_mobile() || expanded, |s| s.h_full())
+        .when(!platform.is_mobile() || expanded, |s| {
+            s.h_full().rounded(screen_radius)
+        })
         .child(header)
         .child(webview_slot)
         .when_some(bottom_bar, |s, bar| s.child(bar));
@@ -680,6 +707,7 @@ fn render_mini_app_sheet(
         div()
             .absolute()
             .inset_0()
+            .rounded(screen_radius)
             .bg(Rgba {
                 r: 0.0,
                 g: 0.0,
@@ -695,6 +723,7 @@ fn render_mini_app_sheet(
         div()
             .absolute()
             .inset_0()
+            .rounded(screen_radius)
             .flex()
             .flex_col()
             .child(sheet)
@@ -706,11 +735,21 @@ fn render_chat_header(
     project: &Project,
     platform: TelegramPlatform,
     mode: ThemeMode,
+    screen_radius: Pixels,
+    scale: f32,
 ) -> AnyElement {
     let defaults = theme_params(platform, mode);
     let bg = hex_to_hsla(&defaults.header_bg_color);
-    let fg = hex_to_hsla(&defaults.text_color);
-    let sub = hex_to_hsla(&defaults.subtitle_text_color);
+    let fg = if platform == TelegramPlatform::Android && mode == ThemeMode::Light {
+        hex_to_hsla(&defaults.button_text_color)
+    } else {
+        hex_to_hsla(&defaults.text_color)
+    };
+    let sub = if platform == TelegramPlatform::Android && mode == ThemeMode::Light {
+        hex_to_hsla(&defaults.button_text_color).opacity(0.8)
+    } else {
+        hex_to_hsla(&defaults.subtitle_text_color)
+    };
     let btn_fg = hex_to_hsla(&defaults.button_color);
     let avatar_bg = hex_to_hsla(&string_to_color_dark(&project.id));
     let initials = get_name_initials(&project.name);
@@ -719,8 +758,9 @@ fn render_chat_header(
         div()
             .w_full()
             .bg(bg)
+            .rounded_t(screen_radius)
             .px_3()
-            .pt(px(46.))
+            .pt(px(40. * scale))
             .pb_2()
             .flex()
             .items_center()
@@ -769,9 +809,10 @@ fn render_chat_header(
         div()
             .w_full()
             .bg(bg)
+            .rounded_t(screen_radius)
             .px_3()
             .pt(if platform == TelegramPlatform::Android {
-                px(42.)
+                px(36. * scale)
             } else {
                 px(12.)
             })
@@ -816,18 +857,20 @@ fn render_chat_header(
     }
 }
 
-fn render_status_bar(platform: TelegramPlatform, mode: ThemeMode) -> AnyElement {
+fn render_status_bar(platform: TelegramPlatform, mode: ThemeMode, scale: f32) -> AnyElement {
     let fg = if mode == ThemeMode::Dark {
+        hex_to_hsla("#ffffff")
+    } else if platform == TelegramPlatform::Android {
         hex_to_hsla("#ffffff")
     } else {
         hex_to_hsla("#111111")
     };
     div()
         .absolute()
-        .top(px(10.))
+        .top(px(8. * scale))
         .left_0()
         .right_0()
-        .px_6()
+        .px(px(20. * scale))
         .flex()
         .items_center()
         .justify_between()
@@ -851,10 +894,21 @@ fn render_status_bar(platform: TelegramPlatform, mode: ThemeMode) -> AnyElement 
         .into_any_element()
 }
 
+pub fn base_frame_size(platform: TelegramPlatform) -> (f32, f32) {
+    match platform {
+        TelegramPlatform::Ios | TelegramPlatform::Android => (356.0, 734.0),
+        TelegramPlatform::Tdesktop => (380.0, 670.0),
+        TelegramPlatform::Macos => (390.0, 628.0),
+        TelegramPlatform::Web => (430.0, 618.0),
+        TelegramPlatform::Weba => (380.0, 660.0),
+    }
+}
+
 pub fn render_viewport_frame(
     controller: Entity<ViewportController>,
     project: &Project,
     is_floating: bool,
+    scale: f32,
     cx: &App,
 ) -> AnyElement {
     let ctrl = controller.read(cx);
@@ -906,24 +960,36 @@ pub fn render_viewport_frame(
             .into_any_element();
     }
 
-    let (frame_w, frame_h) = match platform {
-        TelegramPlatform::Ios | TelegramPlatform::Android => (px(356.), px(734.)),
-        TelegramPlatform::Tdesktop => (px(380.), px(670.)),
-        TelegramPlatform::Macos => (px(390.), px(628.)),
-        TelegramPlatform::Web => (px(430.), px(618.)),
-        TelegramPlatform::Weba => (px(380.), px(660.)),
+    let (base_w, base_h) = base_frame_size(platform);
+    let fw = base_w * scale;
+    let fh = base_h * scale;
+    let frame_w = px(fw);
+    let frame_h = px(fh);
+
+    let screen_radius = match platform {
+        TelegramPlatform::Ios => px(fw * 0.125),
+        TelegramPlatform::Android => px(fw * 0.092),
+        _ => px(10.0),
     };
 
     let screen_content = div()
         .relative()
         .size_full()
+        .min_h_0()
+        .rounded(screen_radius)
         .flex()
         .flex_col()
         .overflow_hidden()
-        .child(render_chat_header(project, platform, mode))
-        .child(render_chat_wallpaper(platform, mode, cx))
+        .child(render_chat_header(project, platform, mode, screen_radius, scale))
+        .child(render_chat_wallpaper(platform, mode, screen_radius, cx))
         .when(!is_open, |d| {
-            d.child(render_launch_footer(controller.clone(), project, platform, mode))
+            d.child(render_launch_footer(
+                controller.clone(),
+                project,
+                platform,
+                mode,
+                screen_radius,
+            ))
         })
         .when(is_open, |d| {
             d.child(render_mini_app_sheet(
@@ -931,10 +997,14 @@ pub fn render_viewport_frame(
                 project,
                 platform,
                 mode,
+                screen_radius,
+                scale,
                 cx,
             ))
         })
-        .when(platform.is_mobile(), |d| d.child(render_status_bar(platform, mode)))
+        .when(platform.is_mobile(), |d| {
+            d.child(render_status_bar(platform, mode, scale))
+        })
         .when_some(
             render_regular_popup(controller.clone(), platform, mode, cx),
             |d, popup| d.child(popup),
@@ -970,21 +1040,21 @@ pub fn render_viewport_frame(
                 .child(
                     div()
                         .absolute()
-                        .top(px(24.))
-                        .bottom(px(30.))
-                        .left(px(14.))
-                        .right(px(14.))
-                        .rounded(px(42.))
+                        .top(px(fh * 0.020))
+                        .bottom(px(fh * 0.020))
+                        .left(px(fw * 0.044))
+                        .right(px(fw * 0.044))
+                        .rounded(screen_radius)
                         .overflow_hidden()
                         .child(screen_content),
                 )
                 .child(
                     div()
                         .absolute()
-                        .top(px(20.))
-                        .left(px(134.))
-                        .w(px(88.))
-                        .h(px(26.))
+                        .top(px(fh * 0.031))
+                        .left(px(fw * 0.356))
+                        .w(px(fw * 0.288))
+                        .h(px(fh * 0.041))
                         .rounded_full()
                         .bg(hex_to_hsla("#000000"))
                         .border_1()
@@ -1016,20 +1086,20 @@ pub fn render_viewport_frame(
                 .child(
                     div()
                         .absolute()
-                        .top(px(30.))
-                        .bottom(px(36.))
-                        .left(px(16.))
-                        .right(px(18.))
-                        .rounded(px(28.))
+                        .top(px(fh * 0.015))
+                        .bottom(px(fh * 0.013))
+                        .left(px(fw * 0.029))
+                        .right(px(fw * 0.038))
+                        .rounded(screen_radius)
                         .overflow_hidden()
                         .child(screen_content),
                 )
                 .child(
                     div()
                         .absolute()
-                        .top(px(30.))
-                        .left(px(169.))
-                        .size(px(16.))
+                        .top(px(fh * 0.031))
+                        .left(px(fw * 0.473))
+                        .size(px(fw * 0.045))
                         .rounded_full()
                         .bg(hex_to_hsla("#000000"))
                         .border_1()
@@ -1047,7 +1117,7 @@ pub fn render_viewport_frame(
             .w(frame_w)
             .h(frame_h)
             .ml(shake_offset)
-            .rounded(px(10.))
+            .rounded(screen_radius)
             .border_1()
             .border_color(app_border(ui_mode))
             .shadow_lg()

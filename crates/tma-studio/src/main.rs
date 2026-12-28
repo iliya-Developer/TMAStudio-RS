@@ -17,6 +17,24 @@ use crate::ui::{
 use gpui_kit::KeyBinding;
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    unsafe {
+        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        }
+        for key in ["no_proxy", "NO_PROXY"] {
+            let cur = std::env::var(key).unwrap_or_default();
+            if !cur.contains("localhost") || !cur.contains("127.0.0.1") {
+                let next = if cur.trim().is_empty() {
+                    "localhost,127.0.0.1".to_string()
+                } else {
+                    format!("{cur},localhost,127.0.0.1")
+                };
+                std::env::set_var(key, next);
+            }
+        }
+    }
+
     #[cfg(target_os = "windows")]
     unsafe {
         std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "true");

@@ -1,8 +1,7 @@
 use crate::state::AppStore;
 use crate::ui::colors::{app_border, app_card_bg, app_text};
-use crate::ui::device_frames::{render_header_widget, render_viewport_frame};
+use crate::ui::device_frames::{base_frame_size, render_header_widget, render_viewport_frame};
 use crate::ui::viewport::ViewportController;
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
     Window, div,
@@ -98,11 +97,12 @@ impl ProjectPage {
 impl Render for ProjectPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active_platforms = self.ensure_viewports(window, cx);
-        let (mode, project_opt) = {
+        let (mode, project_opt, sidebar_visible) = {
             let store = cx.global::<AppStore>();
             (
                 store.preferences.theme_mode,
                 store.find_project(&self.project_id).cloned(),
+                store.preferences.ui.sidebar.visible,
             )
         };
 
@@ -117,14 +117,32 @@ impl Render for ProjectPage {
                 .into_any_element();
         };
 
+        let vp = window.viewport_size();
+        let sidebar_w = if sidebar_visible { 220.0 } else { 0.0 };
+        let avail_w = (f32::from(vp.width) - sidebar_w - 48.0).max(320.0);
+        let avail_h = (f32::from(vp.height) - 236.0).max(320.0);
+
+        let count = active_platforms.len().max(1) as f32;
+        let mut max_base_h = 1.0_f32;
+        let mut sum_base_w = 0.0_f32;
+        for &plat in &active_platforms {
+            let (bw, bh) = base_frame_size(plat);
+            max_base_h = max_base_h.max(bh);
+            sum_base_w += bw;
+        }
+        let card_chrome_w = count * 26.0 + (count - 1.0) * 20.0;
+        let scale_h = avail_h / max_base_h;
+        let scale_w = (avail_w - card_chrome_w).max(200.0) / sum_base_w.max(1.0);
+        let scale = scale_h.min(scale_w).clamp(0.42, 1.0);
+
         div()
             .size_full()
-            .overflow_scrollbar()
-            .p_6()
+            .overflow_hidden()
+            .p_4()
             .flex()
             .items_center()
             .justify_center()
-            .gap_8()
+            .gap_5()
             .children(active_platforms.into_iter().filter_map(|plat| {
                 let ctrl = self.viewports.get(&plat)?.clone();
                 Some(
@@ -139,7 +157,7 @@ impl Render for ProjectPage {
                         .border_1()
                         .border_color(app_border(mode))
                         .child(render_header_widget(ctrl.clone(), false, cx))
-                        .child(render_viewport_frame(ctrl, &project, false, cx)),
+                        .child(render_viewport_frame(ctrl, &project, false, scale, cx)),
                 )
             }))
             .into_any_element()
