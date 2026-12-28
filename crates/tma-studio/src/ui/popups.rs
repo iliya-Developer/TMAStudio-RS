@@ -350,8 +350,13 @@ pub fn render_story_popup(
                         .small()
                         .bg(accent_blue())
                         .label(label)
-                        .on_click(move |_, _, _| {
-                            let _ = open::that_detached(&url);
+                        .on_click(move |_, _, cx| {
+                            let url = url.clone();
+                            cx.background_executor()
+                                .spawn(async move {
+                                    let _ = open::that_detached(&url);
+                                })
+                                .detach();
                         }),
                 )
             }),

@@ -7,7 +7,7 @@ use crate::ui::colors::{
     platform_icon,
 };
 use crate::ui::dialogs::{
-    open_create_project_dialog, open_create_user_dialog, open_remove_user_dialog,
+    end_modal, open_create_project_dialog, open_create_user_dialog, open_remove_user_dialog,
     user_display_name,
 };
 use crate::ui::preferences_page::PreferencesPage;
@@ -26,10 +26,10 @@ use gpui_kit::component::select::{
 use gpui_kit::component::{Disableable as _, Icon, IndexPath, Sizable as _, TitleBar, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, Rgba,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, WindowBounds,
-    WindowDecorations, WindowKind, WindowOptions, div, px, size,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TitlebarOptions,
+    Window, WindowBounds, WindowDecorations, WindowKind, WindowOptions, div, px, size,
 };
 use tma_core::models::{ActiveUser, TelegramPlatform};
 use tray_icon::menu::{Menu as TrayMenu, MenuEvent as TrayMenuEvent, MenuItem as TrayMenuItem};
@@ -151,7 +151,7 @@ impl MainWindow {
             let page = match existing {
                 Some(p) => p,
                 None => {
-                    let created = cx.new(|cx| ProjectPage::new(pid.clone(), cx));
+                    let created = cx.new(|cx| ProjectPage::new(pid.clone(), window, cx));
                     cx.global_mut::<AppStore>()
                         .project_views
                         .insert(pid, created.clone());
@@ -256,6 +256,21 @@ fn ensure_tray_icon(cx: &mut App) {
 
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !window.has_active_dialog(cx) && cx.global::<AppStore>().modal_open_count > 0 {
+            cx.spawn(async move |_, cx| {
+                let _ = cx.update(|cx| {
+                    if cx.has_global::<AppStore>() {
+                        let store = cx.global_mut::<AppStore>();
+                        if store.modal_open_count > 0 {
+                            store.modal_open_count = 0;
+                            sync_all_webview_visibility(cx);
+                            cx.refresh_windows();
+                        }
+                    }
+                });
+            })
+            .detach();
+        }
         self.sync_user_select(window, cx);
         let active_page = self.ensure_active_page(window, cx);
 
@@ -321,6 +336,7 @@ impl Render for MainWindow {
             .on_action(|_: &CloseModal, window, cx| {
                 if window.has_active_dialog(cx) {
                     window.close_dialog(cx);
+                    end_modal(cx);
                 }
             })
             .on_action(|_: &MoreMenuSettings, _, cx| {
@@ -771,8 +787,12 @@ impl Render for MainWindow {
 }
 
 pub fn open_main_window(cx: &mut App) {
+    open_main_window_replacing(None, cx);
+}
+
+pub fn open_main_window_replacing(replace_window: Option<AnyWindowHandle>, cx: &mut App) {
     let bounds = WindowBounds::centered(None, size(px(1440.), px(900.)), cx);
-    let options = WindowOptions {
+    let mut options = WindowOptions {
         window_bounds: Some(bounds),
         window_min_size: Some(size(px(1024.), px(720.))),
         is_resizable: true,
@@ -783,6 +803,10 @@ pub fn open_main_window(cx: &mut App) {
         icon: crate::assets::window_icon_rgba(),
         ..TitleBar::window_options()
     };
+    options.titlebar = Some(TitlebarOptions {
+        title: Some("TMA Studio".into()),
+        ..options.titlebar.unwrap_or_default()
+    });
 
     let task = gpui_kit::open_window(options, cx, |window, cx| {
         cx.new(|cx| MainWindow::new(window, cx))
@@ -792,7 +816,12 @@ pub fn open_main_window(cx: &mut App) {
         if let Ok((handle, _)) = task.await {
             let _ = cx.update(|cx| {
                 if cx.has_global::<AppStore>() {
-                    cx.global_mut::<AppStore>().main_window = Some(handle);
+                    let store = cx.global_mut::<AppStore>();
+                    store.main_window = Some(handle);
+                    store.welcome_window = None;
+                }
+                if let Some(old) = replace_window {
+                    let _ = old.update(cx, |_, win, _| win.remove_window());
                 }
             });
         }

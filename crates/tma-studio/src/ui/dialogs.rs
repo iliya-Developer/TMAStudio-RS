@@ -20,12 +20,12 @@ use tma_core::general::{
 use tma_core::ietf::IETF_LANGUAGES;
 use tma_core::models::{ActiveUser, Project, ProjectSettingsMap, TelegramPlatform, User};
 
-fn begin_modal(cx: &mut App) {
+pub fn begin_modal(cx: &mut App) {
     cx.global_mut::<AppStore>().modal_open_count += 1;
     sync_all_webview_visibility(cx);
 }
 
-fn end_modal(cx: &mut App) {
+pub fn end_modal(cx: &mut App) {
     let store = cx.global_mut::<AppStore>();
     store.modal_open_count = store.modal_open_count.saturating_sub(1);
     sync_all_webview_visibility(cx);
@@ -59,13 +59,16 @@ pub fn open_create_project_dialog(window: &mut Window, cx: &mut App) {
             .placeholder("123456789:ABCdef... (optional)")
             .masked(true)
     });
-    let initial_focus = Rc::new(Cell::new(true));
+    let name_focus = name_input.clone();
+    let win_handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        let _ = cx.update_window(win_handle, |_, window, cx| {
+            name_focus.focus_handle(cx).focus(window, cx);
+        });
+    })
+    .detach();
 
-    window.open_dialog(cx, move |dialog, window, cx| {
-        if initial_focus.replace(false) {
-            name_input.focus_handle(cx).focus(window, cx);
-        }
-
+    window.open_dialog(cx, move |dialog, _, _| {
         let name_in = name_input.clone();
         let url_in = url_input.clone();
         let token_in = token_input.clone();
@@ -157,6 +160,7 @@ pub fn open_create_project_dialog(window: &mut Window, cx: &mut App) {
                                     store.save();
                                 }
                                 window.close_dialog(cx);
+                                end_modal(cx);
                                 window.push_notification(
                                     Notification::success("Project created."),
                                     cx,
@@ -189,13 +193,16 @@ pub fn open_edit_project_dialog(project_id: String, window: &mut Window, cx: &mu
             .default_value(existing.token.clone().unwrap_or_default())
             .masked(true)
     });
-    let initial_focus = Rc::new(Cell::new(true));
+    let name_focus = name_input.clone();
+    let win_handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        let _ = cx.update_window(win_handle, |_, window, cx| {
+            name_focus.focus_handle(cx).focus(window, cx);
+        });
+    })
+    .detach();
 
-    window.open_dialog(cx, move |dialog, window, cx| {
-        if initial_focus.replace(false) {
-            name_input.focus_handle(cx).focus(window, cx);
-        }
-
+    window.open_dialog(cx, move |dialog, _, _| {
         let name_in = name_input.clone();
         let url_in = url_input.clone();
         let token_in = token_input.clone();
@@ -290,6 +297,7 @@ pub fn open_edit_project_dialog(project_id: String, window: &mut Window, cx: &mu
                                     page.update(cx, |p, cx| p.reload_all_webviews(window, cx));
                                 }
                                 window.close_dialog(cx);
+                                end_modal(cx);
                                 window.push_notification(
                                     Notification::success("Project updated."),
                                     cx,
@@ -355,6 +363,7 @@ pub fn open_remove_project_dialog(project_id: String, window: &mut Window, cx: &
                                     let _ = handle.update(cx, |_, win, _| win.remove_window());
                                 }
                                 window.close_dialog(cx);
+                                end_modal(cx);
                                 window.push_notification(
                                     Notification::success("Project deleted."),
                                     cx,
@@ -387,14 +396,18 @@ pub fn open_create_user_dialog(window: &mut Window, cx: &mut App) {
 
     let is_premium = Rc::new(Cell::new(false));
     let allows_write = Rc::new(Cell::new(true));
-    let initial_focus = Rc::new(Cell::new(true));
     let error_msg: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
 
-    window.open_dialog(cx, move |dialog, window, cx| {
-        if initial_focus.replace(false) {
-            id_input.focus_handle(cx).focus(window, cx);
-        }
+    let id_focus = id_input.clone();
+    let win_handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        let _ = cx.update_window(win_handle, |_, window, cx| {
+            id_focus.focus_handle(cx).focus(window, cx);
+        });
+    })
+    .detach();
 
+    window.open_dialog(cx, move |dialog, _, _| {
         let id_in = id_input.clone();
         let fn_in = first_name_input.clone();
         let ln_in = last_name_input.clone();
@@ -603,6 +616,7 @@ pub fn open_create_user_dialog(window: &mut Window, cx: &mut App) {
                                     store.save();
                                 }
                                 window.close_dialog(cx);
+                                end_modal(cx);
                                 window.push_notification(
                                     Notification::success("User created."),
                                     cx,
@@ -662,6 +676,7 @@ pub fn open_remove_user_dialog(user_id: i64, window: &mut Window, cx: &mut App) 
                                     store.save();
                                 }
                                 window.close_dialog(cx);
+                                end_modal(cx);
                                 window.push_notification(
                                     Notification::success("User deleted."),
                                     cx,

@@ -17,6 +17,7 @@ pub struct FloatingWindowView {
     pub project_id: String,
     pub platform: TelegramPlatform,
     pub controller: Entity<ViewportController>,
+    sync_scheduled: bool,
 }
 
 impl FloatingWindowView {
@@ -29,9 +30,6 @@ impl FloatingWindowView {
         apply_ui_scale_to_window(window, cx);
         let pid = project_id.clone();
         let controller = cx.new(|cx| ViewportController::new(pid, platform, true, window, cx));
-        controller.update(cx, |ctrl, cx| {
-            ctrl.sync_from_store(window, cx);
-        });
 
         let pid_close = project_id.clone();
         window.on_window_should_close(cx, move |_, cx| {
@@ -39,11 +37,34 @@ impl FloatingWindowView {
             true
         });
 
-        Self {
+        let mut view = Self {
             project_id,
             platform,
             controller,
+            sync_scheduled: false,
+        };
+        view.schedule_sync(window, cx);
+        view
+    }
+
+    fn schedule_sync(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.sync_scheduled {
+            return;
         }
+        self.sync_scheduled = true;
+        let win_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let _ = cx.update_window(win_handle, |_, window, cx| {
+                let _ = this.update(cx, |view, cx| {
+                    view.sync_scheduled = false;
+                    view.controller.update(cx, |ctrl, cx| {
+                        ctrl.sync_from_store(window, cx);
+                    });
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
     }
 }
 
@@ -81,9 +102,9 @@ impl gpui_kit::Render for FloatingWindowView {
             return div().into_any_element();
         };
 
-        self.controller.update(cx, |ctrl, cx| {
-            ctrl.sync_from_store(window, cx);
-        });
+        if self.controller.read(cx).needs_sync(cx) {
+            self.schedule_sync(window, cx);
+        }
 
         let pid_close = self.project_id.clone();
         let plat = self.platform;

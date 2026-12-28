@@ -13,16 +13,65 @@ pub struct ProjectPage {
     pub project_id: String,
     pub viewports: HashMap<TelegramPlatform, Entity<ViewportController>>,
     pub is_tab_active: bool,
+    sync_scheduled: bool,
 }
 
 impl ProjectPage {
-    pub fn new(project_id: String, cx: &mut Context<Self>) -> Self {
-        let _ = cx;
-        Self {
-            project_id,
-            viewports: HashMap::new(),
-            is_tab_active: true,
+    pub fn new(project_id: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let active_platforms = cx
+            .global::<AppStore>()
+            .find_project(&project_id)
+            .map(|p| p.active_platforms())
+            .unwrap_or_default();
+        let mut viewports = HashMap::new();
+        for &plat in &active_platforms {
+            let pid = project_id.clone();
+            let ctrl = cx.new(|cx| ViewportController::new(pid, plat, false, window, cx));
+            viewports.insert(plat, ctrl);
         }
+
+        let mut page = Self {
+            project_id,
+            viewports,
+            is_tab_active: true,
+            sync_scheduled: false,
+        };
+        page.schedule_sync(window, cx);
+        page
+    }
+
+    fn schedule_sync(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.sync_scheduled {
+            return;
+        }
+        self.sync_scheduled = true;
+        let win_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let _ = cx.update_window(win_handle, |_, window, cx| {
+                let _ = this.update(cx, |page, cx| {
+                    page.sync_scheduled = false;
+                    page.ensure_viewports(window, cx);
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+    }
+
+    fn needs_viewport_sync(&self, active_platforms: &[TelegramPlatform], cx: &App) -> bool {
+        if self.viewports.len() != active_platforms.len() {
+            return true;
+        }
+        for &plat in active_platforms {
+            let Some(ctrl) = self.viewports.get(&plat) else {
+                return true;
+            };
+            let c = ctrl.read(cx);
+            if c.is_tab_active != self.is_tab_active || c.needs_sync(cx) {
+                return true;
+            }
+        }
+        false
     }
 
     pub fn set_tab_active(&mut self, active: bool, cx: &mut App) {
@@ -96,7 +145,14 @@ impl ProjectPage {
 
 impl Render for ProjectPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let active_platforms = self.ensure_viewports(window, cx);
+        let active_platforms = cx
+            .global::<AppStore>()
+            .find_project(&self.project_id)
+            .map(|p| p.active_platforms())
+            .unwrap_or_default();
+        if self.needs_viewport_sync(&active_platforms, cx) {
+            self.schedule_sync(window, cx);
+        }
         let (mode, project_opt, sidebar_visible) = {
             let store = cx.global::<AppStore>();
             (

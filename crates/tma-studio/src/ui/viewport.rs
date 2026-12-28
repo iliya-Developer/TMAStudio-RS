@@ -110,6 +110,45 @@ impl ViewportController {
         host_matches && self.frame.open && !modal_open && !self.has_popup_overlay()
     }
 
+    pub fn needs_sync(&self, cx: &App) -> bool {
+        let store = cx.global::<AppStore>();
+        let Some(project) = store.find_project(&self.project_id) else {
+            return false;
+        };
+        let active_uid = store.active_user().map(|u| u.id);
+        let s = project.settings.get(self.platform);
+        let expected_expanded = if self.platform.is_mobile() {
+            s.expanded
+        } else {
+            true
+        };
+        let should_exist = s.open
+            && ((self.is_floating && s.floating) || (!self.is_floating && !s.floating));
+        let needs_rebuild = self.last_url != project.url || self.last_user_id != active_uid;
+        let visible = {
+            let modal_open = store.modal_open_count > 0;
+            let host_matches = if self.is_floating {
+                s.floating
+            } else {
+                !s.floating && self.is_tab_active
+            };
+            host_matches && s.open && !modal_open && !self.has_popup_overlay()
+        };
+        let vis_mismatch = self
+            .webview
+            .as_ref()
+            .is_some_and(|wv| wv.read(cx).visible() != visible);
+
+        needs_rebuild
+            || self.frame.open != s.open
+            || self.frame.expanded != expected_expanded
+            || self.frame.mode != s.mode
+            || self.frame.floating != s.floating
+            || (should_exist && self.webview.is_none())
+            || (!should_exist && self.webview.is_some())
+            || vis_mismatch
+    }
+
     pub fn sync_from_store(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (project_opt, active_uid, target_vp_width) = {
             let store = cx.global::<AppStore>();
@@ -732,13 +771,22 @@ impl ViewportController {
             }
             "web_app_open_link" => {
                 if let Some(url) = data.get("url").and_then(|v| v.as_str()) {
-                    let _ = open::that_detached(url);
+                    let url = url.to_string();
+                    cx.background_executor()
+                        .spawn(async move {
+                            let _ = open::that_detached(&url);
+                        })
+                        .detach();
                 }
             }
             "web_app_open_tg_link" => {
                 if let Some(path_full) = data.get("path_full").and_then(|v| v.as_str()) {
                     let url = format!("https://t.me{path_full}");
-                    let _ = open::that_detached(url);
+                    cx.background_executor()
+                        .spawn(async move {
+                            let _ = open::that_detached(&url);
+                        })
+                        .detach();
                 }
             }
             "web_app_open_invoice" => {

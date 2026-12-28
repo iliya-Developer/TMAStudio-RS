@@ -1,18 +1,20 @@
 use crate::state::AppStore;
 use crate::ui::colors::{accent_blue, app_bg, app_text};
-use crate::ui::main_window::open_main_window;
+use crate::ui::main_window::open_main_window_replacing;
 use crate::ui::titlebar::render_titlebar;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Sizable as _, TitleBar};
 use gpui_kit::{
-    App, AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, Window,
-    WindowBounds, WindowDecorations, WindowKind, WindowOptions, div, px, size,
+    App, AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _,
+    TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowKind, WindowOptions, div, px,
+    size,
 };
 use std::time::Duration;
 
 pub struct WelcomeWindow {
     revealed_chars: usize,
     total_chars: usize,
+    starting: bool,
 }
 
 const WELCOME_TEXT: &str = "Welcome to TMA Studio";
@@ -39,6 +41,7 @@ impl WelcomeWindow {
         Self {
             revealed_chars: 0,
             total_chars,
+            starting: false,
         }
     }
 }
@@ -87,16 +90,18 @@ impl Render for WelcomeWindow {
                             .label("Let's Start")
                             .bg(accent_blue())
                             .opacity(if done { 1.0 } else { 0.85 })
-                            .on_click(|_, window, cx| {
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if this.starting {
+                                    return;
+                                }
+                                this.starting = true;
                                 {
                                     let store = cx.global_mut::<AppStore>();
                                     store.preferences.intro.skip = true;
                                     store.save();
-                                    store.welcome_window = None;
                                 }
-                                open_main_window(cx);
-                                window.remove_window();
-                            }),
+                                open_main_window_replacing(Some(window.window_handle()), cx);
+                            })),
                     ),
             )
     }
@@ -104,7 +109,7 @@ impl Render for WelcomeWindow {
 
 pub fn open_welcome_window(cx: &mut App) {
     let bounds = WindowBounds::centered(None, size(px(720.), px(512.)), cx);
-    let options = WindowOptions {
+    let mut options = WindowOptions {
         window_bounds: Some(bounds),
         is_resizable: false,
         is_minimizable: true,
@@ -114,6 +119,10 @@ pub fn open_welcome_window(cx: &mut App) {
         icon: crate::assets::window_icon_rgba(),
         ..TitleBar::window_options()
     };
+    options.titlebar = Some(TitlebarOptions {
+        title: Some("TMA Studio".into()),
+        ..options.titlebar.unwrap_or_default()
+    });
 
     let task = gpui_kit::open_window(options, cx, |_, cx| cx.new(WelcomeWindow::new));
     cx.spawn(async move |cx| {

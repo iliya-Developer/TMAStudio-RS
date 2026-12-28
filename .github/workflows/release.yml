@@ -32,10 +32,8 @@ jobs:
             target: aarch64-apple-darwin
             artifact_name: TMAStudio-RS-macos-arm64
             platform: macos
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            artifact_name: TMAStudio-RS-macos-x86_64
-            platform: macos
+            extra_target: x86_64-apple-darwin
+            extra_artifact_name: TMAStudio-RS-macos-x86_64
 
     runs-on: ${{ matrix.os }}
 
@@ -55,7 +53,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.target }} ${{ matrix.extra_target }}
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
@@ -76,11 +74,14 @@ jobs:
             libvulkan-dev
 
       - name: Run workspace tests
-        if: matrix.target != 'x86_64-apple-darwin'
         run: cargo test --workspace --target ${{ matrix.target }}
 
       - name: Build release binary
         run: cargo build --release --workspace --target ${{ matrix.target }}
+
+      - name: Build extra macOS x86_64 release binary
+        if: matrix.extra_target != ''
+        run: cargo build --release --workspace --target ${{ matrix.extra_target }}
 
       - name: Package Linux artifact
         if: matrix.platform == 'linux'
@@ -101,48 +102,57 @@ jobs:
           Copy-Item README.md, LICENSE dist/pkg/
           Compress-Archive -Path dist/pkg/* -DestinationPath "dist/${{ matrix.artifact_name }}-${{ steps.meta.outputs.tag }}.zip"
 
-      - name: Package macOS .app bundle
+      - name: Package macOS .app bundles
         if: matrix.platform == 'macos'
         shell: bash
         run: |
           VERSION="${{ steps.meta.outputs.tag }}"
           VERSION="${VERSION#v}"
-          APP_DIR="dist/TMAStudio-RS.app"
-          mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
-          cp "target/${{ matrix.target }}/release/tma-studio-rs" "$APP_DIR/Contents/MacOS/tma-studio-rs"
-          chmod +x "$APP_DIR/Contents/MacOS/tma-studio-rs"
-          cp icons/icon.icns "$APP_DIR/Contents/Resources/icon.icns"
-          printf '%s\n' \
-            '<?xml version="1.0" encoding="UTF-8"?>' \
-            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
-            '<plist version="1.0">' \
-            '<dict>' \
-            '  <key>CFBundleDevelopmentRegion</key>' \
-            '  <string>en</string>' \
-            '  <key>CFBundleExecutable</key>' \
-            '  <string>tma-studio-rs</string>' \
-            '  <key>CFBundleIconFile</key>' \
-            '  <string>icon.icns</string>' \
-            '  <key>CFBundleIdentifier</key>' \
-            '  <string>com.iliya.tmastudio</string>' \
-            '  <key>CFBundleInfoDictionaryVersion</key>' \
-            '  <string>6.0</string>' \
-            '  <key>CFBundleName</key>' \
-            '  <string>TMAStudio-RS</string>' \
-            '  <key>CFBundlePackageType</key>' \
-            '  <string>APPL</string>' \
-            '  <key>CFBundleShortVersionString</key>' \
-            "  <string>${VERSION}</string>" \
-            '  <key>CFBundleVersion</key>' \
-            "  <string>${VERSION}</string>" \
-            '  <key>LSMinimumSystemVersion</key>' \
-            '  <string>11.0</string>' \
-            '  <key>NSHighResolutionCapable</key>' \
-            '  <true/>' \
-            '</dict>' \
-            '</plist>' > "$APP_DIR/Contents/Info.plist"
-          ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "dist/${{ matrix.artifact_name }}-${{ steps.meta.outputs.tag }}.zip"
-          rm -rf "$APP_DIR"
+          package_mac() {
+            local tgt="$1"
+            local art="$2"
+            local APP_DIR="dist/TMAStudio-RS.app"
+            rm -rf "$APP_DIR"
+            mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
+            cp "target/${tgt}/release/tma-studio-rs" "$APP_DIR/Contents/MacOS/tma-studio-rs"
+            chmod +x "$APP_DIR/Contents/MacOS/tma-studio-rs"
+            cp icons/icon.icns "$APP_DIR/Contents/Resources/icon.icns"
+            printf '%s\n' \
+              '<?xml version="1.0" encoding="UTF-8"?>' \
+              '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+              '<plist version="1.0">' \
+              '<dict>' \
+              '  <key>CFBundleDevelopmentRegion</key>' \
+              '  <string>en</string>' \
+              '  <key>CFBundleExecutable</key>' \
+              '  <string>tma-studio-rs</string>' \
+              '  <key>CFBundleIconFile</key>' \
+              '  <string>icon.icns</string>' \
+              '  <key>CFBundleIdentifier</key>' \
+              '  <string>com.iliya.tmastudio</string>' \
+              '  <key>CFBundleInfoDictionaryVersion</key>' \
+              '  <string>6.0</string>' \
+              '  <key>CFBundleName</key>' \
+              '  <string>TMAStudio-RS</string>' \
+              '  <key>CFBundlePackageType</key>' \
+              '  <string>APPL</string>' \
+              '  <key>CFBundleShortVersionString</key>' \
+              "  <string>${VERSION}</string>" \
+              '  <key>CFBundleVersion</key>' \
+              "  <string>${VERSION}</string>" \
+              '  <key>LSMinimumSystemVersion</key>' \
+              '  <string>11.0</string>' \
+              '  <key>NSHighResolutionCapable</key>' \
+              '  <true/>' \
+              '</dict>' \
+              '</plist>' > "$APP_DIR/Contents/Info.plist"
+            ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "dist/${art}-${{ steps.meta.outputs.tag }}.zip"
+            rm -rf "$APP_DIR"
+          }
+          package_mac "${{ matrix.target }}" "${{ matrix.artifact_name }}"
+          if [ -n "${{ matrix.extra_target }}" ]; then
+            package_mac "${{ matrix.extra_target }}" "${{ matrix.extra_artifact_name }}"
+          fi
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
