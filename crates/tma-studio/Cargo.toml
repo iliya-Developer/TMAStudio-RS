@@ -1,0 +1,33 @@
+[package]
+name = "tma-studio-rs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "tma-studio-rs"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+async-channel = "2.5"
+dirs = "6"
+gpui-kit = "1.1.0"
+gpui-webview = { version = "1.1.0", features = ["inspector"] }
+image = "0.25"
+open = "5"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+rust-embed = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+smol = "2"
+tma-core = { path = "../tma-core" }
+tray-icon = "0.21"
+url = "2"
+wry = { version = "0.57.3", features = ["devtools"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+
+[target.'cfg(target_os = "windows")'.build-dependencies]
+winres = "0.1"
