@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 jobs:
-  build:
+  build-core:
     strategy:
       fail-fast: false
       matrix:
@@ -28,12 +28,6 @@ jobs:
             target: x86_64-pc-windows-msvc
             artifact_name: tma-studio-rs-windows-x86_64
             platform: windows
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            artifact_name: TMAStudio-RS-macos-arm64
-            platform: macos
-            extra_target: x86_64-apple-darwin
-            extra_artifact_name: TMAStudio-RS-macos-x86_64
 
     runs-on: ${{ matrix.os }}
 
@@ -53,7 +47,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }} ${{ matrix.extra_target }}
+          targets: ${{ matrix.target }}
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
@@ -79,10 +73,6 @@ jobs:
       - name: Build release binary
         run: cargo build --release --workspace --target ${{ matrix.target }}
 
-      - name: Build extra macOS x86_64 release binary
-        if: matrix.extra_target != ''
-        run: cargo build --release --workspace --target ${{ matrix.extra_target }}
-
       - name: Package Linux artifact
         if: matrix.platform == 'linux'
         shell: bash
@@ -102,12 +92,95 @@ jobs:
           Copy-Item README.md, LICENSE dist/pkg/
           Compress-Archive -Path dist/pkg/* -DestinationPath "dist/${{ matrix.artifact_name }}-${{ steps.meta.outputs.tag }}.zip"
 
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+
+  publish-core:
+    needs: build-core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine release tag
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download core artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Upload core assets and update checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "TMAStudio-RS $TAG" \
+              --notes "Native Rust + GPUI release of TMAStudio-RS ($TAG) for Linux (x86_64), Windows (x86_64), and macOS (arm64 & x86_64)."
+          fi
+          mkdir -p all-assets
+          gh release download "$TAG" --dir all-assets --clobber
+          rm -f all-assets/SHA256SUMS.txt
+          (cd all-assets && sha256sum * > SHA256SUMS.txt)
+          gh release upload "$TAG" all-assets/SHA256SUMS.txt --clobber
+
+  build-macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine release tag
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-macos
+
+      - name: Run workspace tests
+        run: cargo test --workspace --target aarch64-apple-darwin
+
+      - name: Build macOS arm64 release binary
+        run: cargo build --release --workspace --target aarch64-apple-darwin
+
+      - name: Build macOS x86_64 release binary
+        run: cargo build --release --workspace --target x86_64-apple-darwin
+
       - name: Package macOS .app bundles
-        if: matrix.platform == 'macos'
         shell: bash
         run: |
           VERSION="${{ steps.meta.outputs.tag }}"
           VERSION="${VERSION#v}"
+          mkdir -p dist
           package_mac() {
             local tgt="$1"
             local art="$2"
@@ -149,21 +222,17 @@ jobs:
             ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "dist/${art}-${{ steps.meta.outputs.tag }}.zip"
             rm -rf "$APP_DIR"
           }
-          package_mac "${{ matrix.target }}" "${{ matrix.artifact_name }}"
-          if [ -n "${{ matrix.extra_target }}" ]; then
-            package_mac "${{ matrix.extra_target }}" "${{ matrix.extra_artifact_name }}"
-          fi
+          package_mac "aarch64-apple-darwin" "TMAStudio-RS-macos-arm64"
+          package_mac "x86_64-apple-darwin" "TMAStudio-RS-macos-x86_64"
 
-      - name: Upload build artifact
+      - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact_name }}
-          path: |
-            dist/*.tar.gz
-            dist/*.zip
+          name: macos-bundles
+          path: dist/*.zip
 
-  publish:
-    needs: build
+  publish-macos:
+    needs: [build-macos, publish-core]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -178,29 +247,21 @@ jobs:
             echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Download all artifacts
+      - name: Download macOS artifacts
         uses: actions/download-artifact@v4
         with:
+          name: macos-bundles
           path: release-assets
-          merge-multiple: true
 
-      - name: Generate SHA256 checksums
-        shell: bash
-        run: |
-          cd release-assets
-          sha256sum * > SHA256SUMS.txt
-          ls -lh
-
-      - name: Create or update GitHub Release
+      - name: Upload macOS assets and update checksums
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release-assets/* --clobber
-          else
-            gh release create "$TAG" release-assets/* \
-              --title "TMAStudio-RS $TAG" \
-              --notes "Native Rust + GPUI release of TMAStudio-RS ($TAG) for Linux (x86_64), Windows (x86_64), and macOS (arm64 & x86_64)."
-          fi
+          gh release upload "$TAG" release-assets/* --clobber
+          mkdir -p all-assets
+          gh release download "$TAG" --dir all-assets --clobber
+          rm -f all-assets/SHA256SUMS.txt
+          (cd all-assets && sha256sum * > SHA256SUMS.txt)
+          gh release upload "$TAG" all-assets/SHA256SUMS.txt --clobber
