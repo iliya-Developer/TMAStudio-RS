@@ -1,0 +1,196 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.3.4)"
+        required: true
+        default: "v1.3.4"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            artifact_name: tma-studio-rs-linux-x86_64
+            platform: linux
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            artifact_name: tma-studio-rs-windows-x86_64
+            platform: windows
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            artifact_name: TMAStudio-RS-macos-arm64
+            platform: macos
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            artifact_name: TMAStudio-RS-macos-x86_64
+            platform: macos
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine release tag
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgtk-3-dev \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            libxdo-dev \
+            libxkbcommon-x11-dev \
+            libxcb-xkb-dev \
+            libvulkan-dev
+
+      - name: Run workspace tests
+        if: matrix.target != 'x86_64-apple-darwin'
+        run: cargo test --workspace --target ${{ matrix.target }}
+
+      - name: Build release binary
+        run: cargo build --release --workspace --target ${{ matrix.target }}
+
+      - name: Package Linux artifact
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          mkdir -p dist/pkg
+          cp target/${{ matrix.target }}/release/tma-studio-rs dist/pkg/
+          cp README.md LICENSE dist/pkg/
+          chmod +x dist/pkg/tma-studio-rs
+          tar -C dist/pkg -czf "dist/${{ matrix.artifact_name }}-${{ steps.meta.outputs.tag }}.tar.gz" .
+
+      - name: Package Windows artifact
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/pkg | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/tma-studio-rs.exe" dist/pkg/
+          Copy-Item README.md, LICENSE dist/pkg/
+          Compress-Archive -Path dist/pkg/* -DestinationPath "dist/${{ matrix.artifact_name }}-${{ steps.meta.outputs.tag }}.zip"
+
+      - name: Package macOS .app bundle
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          VERSION="${{ steps.meta.outputs.tag }}"
+          VERSION="${VERSION#v}"
+          APP_DIR="dist/TMAStudio-RS.app"
+          mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
+          cp "target/${{ matrix.target }}/release/tma-studio-rs" "$APP_DIR/Contents/MacOS/tma-studio-rs"
+          chmod +x "$APP_DIR/Contents/MacOS/tma-studio-rs"
+          cp icons/icon.icns "$APP_DIR/Contents/Resources/icon.icns"
+          printf '%s\n' \
+            '<?xml version="1.0" encoding="UTF-8"?>' \
+            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+            '<plist version="1.0">' \
+            '<dict>' \
+            '  <key>CFBundleDevelopmentRegion</key>' \
+            '  <string>en</string>' \
+            '  <key>CFBundleExecutable</key>' \
+            '  <string>tma-studio-rs</string>' \
+            '  <key>CFBundleIconFile</key>' \
+            '  <string>icon.icns</string>' \
+            '  <key>CFBundleIdentifier</key>' \
+            '  <string>com.iliya.tmastudio</string>' \
+            '  <key>CFBundleInfoDictionaryVersion</key>' \
+            '  <string>6.0</string>' \
+            '  <key>CFBundleName</key>' \
+            '  <string>TMAStudio-RS</string>' \
+            '  <key>CFBundlePackageType</key>' \
+            '  <string>APPL</string>' \
+            '  <key>CFBundleShortVersionString</key>' \
+            "  <string>${VERSION}</string>" \
+            '  <key>CFBundleVersion</key>' \
+            "  <string>${VERSION}</string>" \
+            '  <key>LSMinimumSystemVersion</key>' \
+            '  <string>11.0</string>' \
+            '  <key>NSHighResolutionCapable</key>' \
+            '  <true/>' \
+            '</dict>' \
+            '</plist>' > "$APP_DIR/Contents/Info.plist"
+          ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "dist/${{ matrix.artifact_name }}-${{ steps.meta.outputs.tag }}.zip"
+          rm -rf "$APP_DIR"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine release tag
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        shell: bash
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          ls -lh
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "TMAStudio-RS $TAG" \
+              --notes "Native Rust + GPUI release of TMAStudio-RS ($TAG) for Linux (x86_64), Windows (x86_64), and macOS (arm64 & x86_64)."
+          fi

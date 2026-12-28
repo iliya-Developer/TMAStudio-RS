@@ -1,6 +1,10 @@
 # TMAStudio-RS
 
-A complete Rust rewrite of [TMA Studio](https://github.com/erfanmola/TMA-Studio) (`v1.3.4`) — a local development, simulation, and debugging environment for Telegram Mini Apps — built natively with **GPUI (`gpui.rs`)**, **`gpui-component`**, and **`gpui-webview` (`wry`)** for **Linux, Windows, and macOS**.
+A native Rust desktop development, simulation, and debugging environment for Telegram Mini Apps — built from scratch with **GPUI (`gpui.rs`)**, **`gpui-component`**, and **`gpui-webview` (`wry`)** for **Linux, Windows, and macOS**.
+
+## Downloads
+
+Prebuilt binaries for **Linux (`x86_64`)**, **Windows (`x86_64`)**, and **macOS (`arm64` & `x86_64`)** are available on the [Releases](https://github.com/iliya-Developer/TMAStudio-RS/releases) page.
 
 ## Architecture
 
@@ -22,7 +26,7 @@ A complete Rust rewrite of [TMA Studio](https://github.com/erfanmola/TMA-Studio)
   - `Ctrl + Tab` / `Ctrl + Shift + Tab`: Switch Tabs
   - `Esc`: Close Active Dialog
 
-## Building
+## Building from Source
 
 ### Linux (Ubuntu / Debian)
 
@@ -43,6 +47,6 @@ cargo build --release --workspace
 cargo test --workspace
 ```
 
-## Upstream Reference
+## License
 
-- Original project: [erfanmola/TMA-Studio](https://github.com/erfanmola/TMA-Studio) (MIT License)
+MIT License — Copyright (c) 2026 [iliya-Developer](https://github.com/iliya-Developer)

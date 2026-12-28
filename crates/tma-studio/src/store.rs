@@ -43,7 +43,7 @@ pub fn fetch_github_stars_blocking() -> Option<u64> {
         .build()
         .ok()?;
     let resp = client
-        .get("https://api.github.com/repos/erfanmola/TMA-Studio")
+        .get("https://api.github.com/repos/iliya-Developer/TMAStudio-RS")
         .send()
         .ok()?;
     if !resp.status().is_success() {

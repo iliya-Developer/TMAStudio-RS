@@ -35,7 +35,7 @@ use tma_core::models::{ActiveUser, TelegramPlatform};
 use tray_icon::menu::{Menu as TrayMenu, MenuEvent as TrayMenuEvent, MenuItem as TrayMenuItem};
 use tray_icon::{Icon as TrayIconImage, TrayIconBuilder, TrayIconEvent};
 
-const GH_REPO_URL: &str = "https://github.com/erfanmola/TMA-Studio";
+const GH_REPO_URL: &str = "https://github.com/iliya-Developer/TMAStudio-RS";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct UserOption {
@@ -762,7 +762,7 @@ impl Render for MainWindow {
                                     .text_color(hex_to_hsla("#e53935")),
                             )
                             .child(format!(
-                                "by Erfan Mola | Version: {}",
+                                "by iliya-Developer | Version: {}",
                                 env!("CARGO_PKG_VERSION")
                             )),
                     ),
